@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/MediaPipe-Tasks-orange.svg" alt="MediaPipe">
   <img src="https://img.shields.io/badge/OpenCV-Computer%20Vision-green.svg" alt="OpenCV">
   <img src="https://img.shields.io/badge/Virtual%20Webcam-OBS%20%7C%20Unity-purple.svg" alt="Virtual Cam">
-  <img src="https://img.shields.io/badge/Platform-Windows-0078D6.svg" alt="Windows">
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078D6.svg" alt="Windows and macOS">
   <img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="MIT License">
 </p>
 
@@ -60,7 +60,7 @@ VanishCam integrates seamlessly with all major streaming and conferencing softwa
 ## Quick Start
 
 ### Prerequisites
-- Windows 10/11
+- Windows 10/11, or a Mac (tested on Apple Silicon)
 - Python 3.10, 3.11, or 3.12 (Python 3.11 recommended)
 - A connected webcam
 
@@ -81,10 +81,20 @@ VanishCam integrates seamlessly with all major streaming and conferencing softwa
 
    *The batch launchers automatically configure a local `.venv-local` virtual environment and install all dependencies on the first run.*
 
-3. **Or run manually with Python**:
+3. **On a Mac**, start it from Terminal:
+   ```bash
+   ./START_MAC.command
+   ```
+   - The first run installs everything into `.venv-local`. After that you can also double-click the file in Finder.
+   - Click **Allow** when macOS asks for the camera.
+   - For one effect only, add a mode: `./START_MAC.command --mode naruto`.
+   - The preview window works on its own. Using VanishCam as a camera in calls needs [OBS Studio](https://obsproject.com/download), and that part has not been tested on a Mac yet.
+
+4. **Or run manually with Python**:
    ```bash
    python -m venv .venv
-   .venv\Scripts\activate
+   .venv\Scripts\activate          # Windows
+   source .venv/bin/activate       # Mac
    pip install -r requirements.txt
    python local_app/vanish_cam.py --mode all
    ```
@@ -95,7 +105,7 @@ VanishCam integrates seamlessly with all major streaming and conferencing softwa
 
 1. When you launch VanishCam, **step out of the camera frame for 4 seconds**.
 2. The system computes a median background frame from multiple clean camera samples.
-3. The console notifies you when background calibration is complete (`Background ready. You can re-enter the frame.`).
+3. The console tells you when the background is saved. On a Mac, the window title also shows the countdown.
 4. Step back into view — you're ready to perform any meme move!
 
 ---
@@ -112,6 +122,10 @@ VanishCam integrates seamlessly with all major streaming and conferencing softwa
 | **`C`** | Cycle to next available webcam index (0, 1, 2, ...) |
 | **`F`** | Toggle Fullscreen window |
 | **`Q` / `ESC`** | Quit application and release camera devices |
+
+Click the preview window first so it receives the keys. On a Mac, keys pressed in the Terminal window work too.
+
+After a Naruto or Normal vanish, press **`R`** to come back before trying the next gesture.
 
 ---
 

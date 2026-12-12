@@ -1,0 +1,3 @@
+# Keep the launchers working when the repo is edited on another system.
+*.command text eol=lf
+*.bat text eol=crlf

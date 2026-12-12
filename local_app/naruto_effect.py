@@ -55,6 +55,68 @@ def joined_hands_from_landmarks(
     return False
 
 
+class JoinTracker:
+    """Recognize palms that merge into one detected hand when they touch.
+
+    MediaPipe often reports a single hand once two palms are pressed together.
+    This remembers two upright hands coming close, then accepts the one hand left
+    in the space between them.
+    """
+
+    MEMORY_SECONDS = 0.7   # how long the two approaching hands are remembered
+    HOLD_SECONDS = 0.12    # how long the merged hand must stay there
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self) -> None:
+        self.pair: tuple[float, np.ndarray, float] | None = None
+        self.merged_since: float | None = None
+
+    @staticmethod
+    def _measure(hand, width: int, height: int):
+        points = np.array([(p.x * width, p.y * height) for p in hand], dtype=np.float64)
+        if points.shape != (21, 2) or not np.isfinite(points).all():
+            return None
+        size = max(float(np.linalg.norm(points[5] - points[17])),
+                   float(np.linalg.norm(points[0] - points[9])))
+        if size < 6.0:
+            return None
+        return points[[0, 5, 9, 13, 17]].mean(axis=0), size, (points[9] - points[0]) / size
+
+    def update(self, hands, width: int, height: int, now: float) -> bool:
+        measured = [m for m in (self._measure(hand, width, height) for hand in hands or []) if m]
+        if len(measured) >= 2:
+            (center_a, size_a, up_a), (center_b, size_b, up_b) = measured[:2]
+            size = (size_a + size_b) * 0.5
+            close = float(np.linalg.norm(center_a - center_b)) < size * 2.4
+            similar = max(size_a, size_b) < min(size_a, size_b) * 2.0
+            # Image y grows downwards, so fingers pointing up have a negative y.
+            upright = up_a[1] < -0.35 and up_b[1] < -0.35
+            self.pair = (now, (center_a + center_b) * 0.5, size) if close and similar and upright else None
+            self.merged_since = None
+            return False
+
+        if self.pair is None or now - self.pair[0] > self.MEMORY_SECONDS:
+            self.reset()
+            return False
+        if len(measured) != 1:
+            self.merged_since = None
+            return False
+
+        _, middle, size = self.pair
+        center, _, up = measured[0]
+        if float(np.linalg.norm(center - middle)) > size * 0.75 or up[1] > -0.35:
+            self.merged_since = None
+            return False
+        if self.merged_since is None:
+            self.merged_since = now
+        if now - self.merged_since >= self.HOLD_SECONDS:
+            self.reset()
+            return True
+        return False
+
+
 def substitution_anchor(mask: np.ndarray) -> tuple[int, int, int]:
     """Place the log at the person's torso instead of at a fixed screen spot."""
     height, width = mask.shape

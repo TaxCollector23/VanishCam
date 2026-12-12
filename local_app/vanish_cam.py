@@ -26,8 +26,9 @@ try:
         GOKU_HOLD_SECONDS, GOKU_TELEPORT_SECONDS, TELEPORT_SOUND_PATH,
         goku_pose_from_landmarks, render_goku_charging, render_goku_teleport,
     )
+    from .mac_input import IS_MAC, TerminalKeys, discard_pointer_events, normalize_key
     from .naruto_effect import (
-        EFFECT_SECONDS, joined_hands_from_landmarks, landed_log_anchor,
+        EFFECT_SECONDS, JoinTracker, joined_hands_from_landmarks, landed_log_anchor,
         load_log, overlay_log, render_substitution, substitution_anchor,
     )
     from .vanish_sound import SOUND_PATH, VanishSound
@@ -36,8 +37,9 @@ except ImportError:
         GOKU_HOLD_SECONDS, GOKU_TELEPORT_SECONDS, TELEPORT_SOUND_PATH,
         goku_pose_from_landmarks, render_goku_charging, render_goku_teleport,
     )
+    from mac_input import IS_MAC, TerminalKeys, discard_pointer_events, normalize_key
     from naruto_effect import (
-        EFFECT_SECONDS, joined_hands_from_landmarks, landed_log_anchor,
+        EFFECT_SECONDS, JoinTracker, joined_hands_from_landmarks, landed_log_anchor,
         load_log, overlay_log, render_substitution, substitution_anchor,
     )
     from vanish_sound import SOUND_PATH, VanishSound
@@ -651,11 +653,14 @@ class MultiViewHandLandmarker:
         self.next_retry_ms = 0
         self.last_hand_count = 0
         self.retry_cursor = 0
+        self.join_tracker = JoinTracker()
 
     def recognize_joined_hands(self, image: mp.Image, timestamp_ms: int) -> bool:
         result = self.primary.detect_for_video(image, timestamp_ms)
         self.last_hand_count = len(result.hand_landmarks)
-        if joined_hands_from_landmarks(result.hand_landmarks, image.width, image.height):
+        merged = self.join_tracker.update(
+            result.hand_landmarks, image.width, image.height, timestamp_ms / 1000.0)
+        if merged or joined_hands_from_landmarks(result.hand_landmarks, image.width, image.height):
             self.preferred_view = None
             return True
         if timestamp_ms < self.next_retry_ms:
@@ -782,6 +787,7 @@ class UniversalTracker:
         self.peace_hold_started: float | None = None
         self.last_peace_time: float = 0.0
         self.last_peace_pos: tuple[float, float] | None = None
+        self.join_tracker = JoinTracker()
 
     def update(
         self, image: mp.Image, timestamp_ms: int, now: float
@@ -899,12 +905,18 @@ class UniversalTracker:
             else:
                 self.next_naruto_retry_ms = timestamp_ms + 120
 
+        # Pressed palms often merge into one detected hand.
+        merged = self.join_tracker.update(hand_result.hand_landmarks, image.width, image.height, now)
+        if merged and not is_peace:
+            naruto_detected = True
+
         # Peace sign strictly triggers normal dissolve vanish only
         if is_peace:
             return "normal", peace_score, None
 
         # Naruto move strictly triggers log conversion substitution only
         if naruto_detected:
+            self.join_tracker.reset()
             return "naruto", 1.0, None
 
         return None, 0.0, None
@@ -915,6 +927,7 @@ class UniversalTracker:
         self.peace_hold_started = None
         self.last_peace_time = 0.0
         self.last_peace_pos = None
+        self.join_tracker.reset()
 
     def close(self) -> None:
         try:
@@ -957,6 +970,19 @@ def start_naruto_on_join(state: AppState, joined: bool, now: float) -> bool:
 def set_fullscreen(enabled: bool) -> None:
     mode = cv2.WINDOW_FULLSCREEN if enabled else cv2.WINDOW_NORMAL
     cv2.setWindowProperty(WINDOW_NAME, cv2.WND_PROP_FULLSCREEN, mode)
+
+
+def show_status(text: str = "") -> None:
+    """Show progress in the Mac window's title bar, never on the video itself.
+
+    Other systems keep the fixed title, because OBS finds the window by its name.
+    """
+    if not IS_MAC:
+        return
+    try:
+        cv2.setWindowTitle(WINDOW_NAME, f"{WINDOW_NAME} - {text}" if text else WINDOW_NAME)
+    except cv2.error:
+        pass
 
 
 def self_test() -> int:
@@ -1030,6 +1056,8 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
     resources.callback(cv2.destroyAllWindows)
     cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(WINDOW_NAME, args.width, args.height)
+    terminal_keys = TerminalKeys()
+    resources.callback(terminal_keys.close)
 
     state = AppState(
         calibration_started=time.perf_counter(), fullscreen=args.fullscreen
@@ -1088,6 +1116,7 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                 remaining = max(0, int(np.ceil(CALIBRATION_SECONDS - elapsed)))
                 if remaining != calibration_remaining:
                     print(f"[Webcam] Background capture: {remaining} seconds.")
+                    show_status(f"step out of frame: {remaining}")
                     calibration_remaining = remaining
                 if elapsed >= CALIBRATION_SECONDS - BACKGROUND_SAMPLE_SECONDS:
                     background_samples.append(camera_frame.copy())
@@ -1099,6 +1128,7 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                         background = camera_frame.copy()
                     background_samples.clear()
                     state.phase = "ready"
+                    show_status("background saved")
                     if mode == "all":
                         print("\n" + "=" * 68)
                         print(" [VANISHCAM] UNIVERSAL ALL-IN-ONE CAMERA ACTIVE!")
@@ -1179,6 +1209,10 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                     mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
                     if mode == "all":
                         action, val, tip = recognizer.update(mp_image, elapsed_ms, now)
+                        if args.gesture_debug and (action or now - last_gesture_report >= 0.5):
+                            print(f"[Debug] hands={recognizer.last_hand_count}, "
+                                  f"pair_seen={recognizer.join_tracker.pair is not None}, action={action}")
+                            last_gesture_report = now
                         # 2-second cooldown on Goku move after reappearing
                         goku_cooldown_left = 2.0 - (now - goku_reappeared_at)
                         if goku_cooldown_left > 0.0 and action in ("goku", "goku_charging"):
@@ -1325,7 +1359,11 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                 send_virtual_frame(virtual_camera, display)
             cv2.imshow(WINDOW_NAME, display)
 
+            discard_pointer_events()
             key = cv2.waitKey(1) & 0xFF
+            if key == 255:
+                key = terminal_keys.read()
+            key = normalize_key(key)
             if key in (ord("q"), 27):
                 break
             if key == ord(" "):
@@ -1345,7 +1383,7 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                 found = False
                 for try_idx in range(1, 5):
                     candidate = (current_camera_index + try_idx) % 5
-                    test_cap = cv2.VideoCapture(candidate, cv2.CAP_DSHOW if platform.system() == "Windows" else candidate)
+                    test_cap = cv2.VideoCapture(candidate, cv2.CAP_DSHOW if platform.system() == "Windows" else cv2.CAP_ANY)
                     if test_cap.isOpened():
                         ok, _ = test_cap.read()
                         if ok:

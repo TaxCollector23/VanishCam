@@ -1,5 +1,9 @@
-mediapipe==1.0.1
-opencv-contrib-python>=4.14,<6
-numpy>=2.0,<3
+# mediapipe 1.0.1 crashes while loading the models on Apple Silicon Macs.
+mediapipe==1.0.1; sys_platform != "darwin"
+mediapipe==0.10.21; sys_platform == "darwin"
+opencv-contrib-python>=4.14,<6; sys_platform != "darwin"
+opencv-contrib-python>=4.10,<4.12; sys_platform == "darwin"
+numpy>=2.0,<3; sys_platform != "darwin"
+numpy>=1.26,<2; sys_platform == "darwin"
 pyvirtualcam>=0.15,<1
 pygame>=2.6,<3

@@ -28,6 +28,10 @@ Simply run the batch launchers from the root directory:
 - **`START_NORMAL.bat`**: Starts directly in Normal Dissolve mode.
 - **`START_OBS.bat`**: Starts with virtual camera disabled, perfect for OBS Window Capture.
 
+### Quick Start (Mac)
+
+Run `./START_MAC.command` from the root directory and allow camera access when macOS asks. Add `--mode goku`, `--mode naruto` or `--mode normal` to start in one mode.
+
 ### Background Calibration
 
 1. Launch any mode.
