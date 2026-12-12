@@ -1,59 +1,27 @@
 # VanishCam 消失
 
-<p align="center">
-  <img src="local_app/assets/substitution_log.png" alt="VanishCam Logo" width="140"/>
-</p>
+Vanish from your webcam with an anime hand sign.
 
-<p align="center">
-  <strong>The Ultimate AI-Powered Real-Time Meme & Disappearance Webcam Suite</strong>
-</p>
+<p align="center"><img src="docs/demo.gif" width="640" alt="Vanishing on webcam with three hand signs"></p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/MediaPipe-Tasks-orange.svg" alt="MediaPipe">
-  <img src="https://img.shields.io/badge/OpenCV-Computer%20Vision-green.svg" alt="OpenCV">
-  <img src="https://img.shields.io/badge/Virtual%20Webcam-OBS%20%7C%20Unity-purple.svg" alt="Virtual Cam">
-  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078D6.svg" alt="Windows and macOS">
-  <img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="MIT License">
-</p>
+| Do this | What happens |
+| --- | --- |
+| Two fingers to your forehead | Goku-style teleport: aura, lightning and speed lines |
+| Both palms together | Naruto-style substitution: smoke, and a wooden log in your place |
+| Hold a peace sign | You dissolve into particles |
 
----
+It runs on your own computer with Python, MediaPipe and OpenCV. VanishCam does not save or upload your video.
 
-## Overview
-
-**VanishCam** is a high-performance, real-time computer vision application that brings legendary anime memes to your webcam feed. Powered by MediaPipe 3D gesture and landmark tracking and selfie segmentation, VanishCam lets you trigger visual effects, sounds, and disappearances on the fly during live calls and streams.
-
-All processing runs **100% locally on your machine**. Frames are never stored, sent to the cloud, or recorded. The feed outputs cleanly to Zoom, Google Meet, Discord, Microsoft Teams, and OBS Studio without watermarks, overlays, or UI clutter.
-
----
-
-## Meme Modes
-
-VanishCam features an **All-In-One Universal Mode** where every meme gesture is active concurrently without manual switching:
-
-### 1. Goku Instant Transmission (Shunkan Ido)
-- **Gesture**: Touch two joined fingers (index and middle) to your forehead or temple.
-- **Visuals**: Charges an animated Ki aura with lightning crackles, then bursts into vertical manga speed lines as you vanish instantly.
-- **Reappearance**: Reappear with the same gesture after a 2-second cooldown, or use the `R` key.
-- **Sound**: Authentic DBZ teleport sound effect.
-
-### 2. Naruto Substitution Jutsu (Kawarimi no Jutsu)
-- **Gesture**: Bring both palms firmly together in front of your chest in the classic ninja hand seal.
-- **Visuals**: Instant puff of volumetric smoke as you dissolve, leaving behind an original anime-style wooden substitution log that falls and rests on the ground.
-- **Sound**: Authentic ninja vanish sound effect.
-
-### 3. Normal Dissolve Vanish
-- **Gesture**: Flash a steady, still Peace Sign (V-sign) with one hand.
-- **Visuals**: Shimmering particle dissolve with a cyan edge glow, seamlessly blending your silhouette into the captured background.
+**Works on:** Windows 10/11 and Mac (tested on Apple silicon). Jump to [Quick Start](#quick-start).
 
 ---
 
 ## Live Call & Streaming Integration
 
-VanishCam integrates seamlessly with all major streaming and conferencing software:
+Use it in calls and streams:
 
-- **Virtual Camera**: Automatically creates an **OBS Virtual Camera** or **Unity Capture** device on launch. Simply select the virtual camera as your video input in Discord, Zoom, Google Meet, Teams, or Skype.
-- **OBS Studio Window Capture**: Select the clean window `Webcam - Preview` as an OBS source with zero latency.
+- **Virtual Camera**: Sends video to **OBS Virtual Camera** or **Unity Capture** if one is installed. Then pick that camera in Discord, Zoom, Google Meet or Teams. Not tested on a Mac yet.
+- **OBS Studio Window Capture**: Select the clean window `Webcam - Preview` as an OBS source.
 
 ---
 
@@ -106,7 +74,7 @@ VanishCam integrates seamlessly with all major streaming and conferencing softwa
 1. When you launch VanishCam, **step out of the camera frame for 4 seconds**.
 2. The system computes a median background frame from multiple clean camera samples.
 3. The console tells you when the background is saved. On a Mac, the window title also shows the countdown.
-4. Step back into view — you're ready to perform any meme move!
+4. Step back into view — you're ready.
 
 ---
 
@@ -169,15 +137,15 @@ flowchart LR
     I --> K[DirectShow Preview Window]
 ```
 
-- **Robust Gesture Disambiguation**: Hand geometries are normalized against palm scale and knuckle vector directions, ensuring that moving hands or individual fingers do not cause cross-triggering between gestures.
-- **Stillness Verification**: The peace sign requires a 0.25-second stationary hold, preventing false positives when hands enter or exit the frame.
-- **Procedural FX Engine**: Smoke particles, anime warp lines, and Ki charge auras are rendered procedurally in OpenCV/NumPy for zero latency and dynamic bounding-box scaling.
+- **Robust Gesture Disambiguation**: Hand geometries are normalized against palm scale and knuckle vector directions to reduce mix-ups between gestures.
+- **Stillness Verification**: The peace sign requires a 0.25-second stationary hold to reduce accidental triggers.
+- **Procedural FX Engine**: Smoke particles, anime warp lines, and Ki charge auras are rendered procedurally in OpenCV/NumPy.
 
 ---
 
 ## Running Tests
 
-VanishCam includes a full unit test suite covering gesture mathematics, landmark invariants, compositing pipelines, and video output loops:
+VanishCam includes unit tests covering gesture mathematics, landmark invariants, compositing pipelines, and video output loops:
 
 ```bash
 python -m unittest discover -s local_app -p "test_*.py"
