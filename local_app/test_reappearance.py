@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from local_app.reappearance import ClosedFistHold, closed_fist_score, start_reappearance
+from local_app.reappearance import (ClosedFistHold, GestureHold, closed_fist_score, matching_reappearance_effect, start_reappearance)
 
 
 def closed_hand(wrist=(0.5, 0.8)):
@@ -25,6 +25,29 @@ def open_hand():
         points[base + 3] = (x, 0.23)
     points[4] = (0.22, 0.52)
     return points
+
+
+class MatchingGestureTests(unittest.TestCase):
+    def test_only_the_last_vanish_gesture_matches(self):
+        for effect in ("normal", "naruto", "goku"):
+            self.assertEqual(matching_reappearance_effect(effect, effect), effect)
+            self.assertIsNone(matching_reappearance_effect(effect, "other"))
+        self.assertIsNone(matching_reappearance_effect("unknown", "normal"))
+        self.assertIsNone(matching_reappearance_effect("normal", None))
+
+    def test_matching_gesture_must_persist_across_recognition_results(self):
+        hold = GestureHold(hold_seconds=0.3, max_gap=0.4)
+        self.assertFalse(hold.update(True, 1.0))
+        self.assertFalse(hold.update(False, 1.1))
+        self.assertFalse(hold.update(True, 1.2))
+        self.assertTrue(hold.update(True, 1.31))
+        self.assertFalse(hold.update(True, 1.4))
+
+    def test_gesture_hold_resets_after_a_tracking_gap(self):
+        hold = GestureHold(hold_seconds=0.3, max_gap=0.2)
+        self.assertFalse(hold.update(True, 1.0))
+        self.assertFalse(hold.update(False, 1.3))
+        self.assertFalse(hold.update(True, 1.31))
 
 
 class ClosedFistScoreTests(unittest.TestCase):

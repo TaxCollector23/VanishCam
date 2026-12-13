@@ -64,7 +64,7 @@ class VirtualCameraTests(unittest.TestCase):
 class VideoLoopTests(unittest.TestCase):
     def run_mock_video(self, send_error=None, gesture=("No_Hand", 0.0)):
         capture = Mock()
-        frames = [np.full((24, 40, 3), color, np.uint8) for color in (10, 40, 80, 120, 160)]
+        frames = [np.full((24, 40, 3), color, np.uint8) for color in (10, 40, 40, 120, 160)]
         capture.read.side_effect = [(True, frame) for frame in frames]
         segmenter, recognizer = Mock(), Mock()
         camera = Mock(width=40, height=24)
@@ -77,8 +77,14 @@ class VideoLoopTests(unittest.TestCase):
             mocks.enter_context(patch.object(app, "create_tasks", return_value=(segmenter, recognizer)))
             opening = mocks.enter_context(patch.object(app, "open_virtual_camera", return_value=camera))
             mocks.enter_context(patch.object(app, "person_mask", return_value=np.ones((24, 40), np.float32)))
-            mocks.enter_context(patch.object(app, "recognize_gesture", return_value=gesture))
-            times = (0, 0, 0.1, 4.1, 4.3, 4.35, 5.0, 5.02, 8.2, 8.23)
+            gesture_results = iter((gesture, ("No_Hand", 0.0), ("No_Hand", 0.0)))
+            mocks.enter_context(patch.object(
+                app, "recognize_gesture", side_effect=lambda *args: next(gesture_results, ("No_Hand", 0.0))
+            ))
+            times = (
+                0, 0, 0.1, 1.0, 2.0, 3.6, 4.0, 4.1,
+                4.2, 4.3, 4.4, 4.5, 8.4, 8.5, 8.6,
+            )
             mocks.enter_context(patch.object(app.time, "perf_counter", side_effect=times))
             mocks.enter_context(patch.object(app.cv2, "namedWindow"))
             mocks.enter_context(patch.object(app.cv2, "resizeWindow"))

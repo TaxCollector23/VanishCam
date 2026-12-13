@@ -9,7 +9,7 @@ Vanish from your webcam with an anime hand sign.
 | Two fingers to your forehead | Goku-style teleport: aura, lightning and speed lines |
 | Both palms together | Naruto-style substitution: smoke, and a wooden log in your place |
 | Hold a peace sign | You dissolve into particles |
-| Hold one closed fist for 0.5 seconds after disappearing | Reappear with the matching effect animation |
+| Repeat the same hand sign used to vanish, held steadily | Reappear with that effect's matching animation |\n| Hold one closed fist for 0.5 seconds after disappearing | Reappear with the matching effect animation |
 
 It runs on your own computer with Python, MediaPipe and OpenCV. VanishCam does not save or upload your video.
 
@@ -94,7 +94,7 @@ Use it in calls and streams:
 
 Click the preview window first so it receives the keys. On a Mac, keys pressed in the Terminal window work too.
 
-While vanished, hold one closed fist steadily for 0.5 seconds to reappear. The return animation matches the last effect: the dissolve reverses, Naruto smoke and log reverse, or Goku teleport returns with its aura and speed lines. Keep the fist inside the frame and still; the hold resets if the hand moves, disappears, or a second hand is detected. **`R`** and the number keys remain available.
+While vanished, repeat the same sign that made you disappear and hold it steadily for about 0.3 seconds. The app requires a matching pose across consecutive hand-tracking results, and the return animation matches that last effect: the dissolve reverses, Naruto smoke and log reverse, or Goku teleport returns with its aura and speed lines. You can also hold one closed fist steadily for 0.5 seconds as a universal return gesture. Keep the hand in frame; the fist timer resets if it moves, disappears, or a second hand is detected. **`R`** and the number keys remain available. Raised arms or a classifier label alone do not trigger the V-sign effect; visible hand landmarks must form a V.
 
 ---
 

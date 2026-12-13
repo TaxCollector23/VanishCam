@@ -32,7 +32,7 @@ try:
         load_log, overlay_log, render_substitution, substitution_anchor,
     )
     from .vanish_sound import SOUND_PATH, VanishSound
-    from .reappearance import ClosedFistHold, start_reappearance
+    from .reappearance import ClosedFistHold, GestureHold, matching_reappearance_effect, start_reappearance
 except ImportError:
     from goku_effect import (
         GOKU_HOLD_SECONDS, GOKU_TELEPORT_SECONDS, TELEPORT_SOUND_PATH,
@@ -44,7 +44,7 @@ except ImportError:
         load_log, overlay_log, render_substitution, substitution_anchor,
     )
     from vanish_sound import SOUND_PATH, VanishSound
-    from reappearance import ClosedFistHold, start_reappearance
+    from reappearance import ClosedFistHold, GestureHold, matching_reappearance_effect, start_reappearance
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -573,10 +573,13 @@ def classify_gesture_result(
         score = victory_landmark_score(points)
         if score:
             return "Victory", score
-    for categories in result.gestures:
-        for category in categories:
-            if category.category_name == "Victory" and category.score >= 0.62:
-                return "Victory", float(category.score)
+    # The classifier can label a raised open hand as Victory. When landmarks
+    # exist, require the visible geometry above to confirm the actual V shape.
+    if not result.hand_landmarks and not result.hand_world_landmarks:
+        for categories in result.gestures:
+            for category in categories:
+                if category.category_name == "Victory" and category.score >= 0.62:
+                    return "Victory", float(category.score)
     if result.hand_landmarks or result.hand_world_landmarks:
         return "Hand_Detected", 0.0
     return "No_Hand", 0.0
@@ -1083,6 +1086,7 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
         calibration_started=time.perf_counter(), fullscreen=args.fullscreen
     )
     reappearance_hold = ClosedFistHold(hold_seconds=0.5)
+    reappearance_gesture_hold = GestureHold(hold_seconds=0.3, max_gap=0.45)
     if state.fullscreen:
         set_fullscreen(True)
 
@@ -1112,24 +1116,41 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
         print("[Webcam] ALL-IN-ONE ACTIVE: Goku, Naruto, and Peace sign available simultaneously!")
     print("[Webcam] Controls: 1 Normal, 2 Naruto, 3 Goku, R reappear, C switch camera, SPACE new background, Q quit.")
 
-    def begin_fist_reappearance(now: float) -> bool:
+    def finish_reappearance(effect: str, now: float, trigger: str) -> bool:
         nonlocal vanished_frame, last_mask, last_mask_at
+        if state.phase != "vanished" or not start_reappearance(state, effect, now):
+            return False
+        reappearance_hold.reset()
+        reappearance_gesture_hold.reset()
+        vanished_frame = None
+        last_mask = None
+        last_mask_at = float("-inf")
+        if hasattr(recognizer, "reset"):
+            recognizer.reset()
+        (play_teleport if effect == "goku" else play_vanish)()
+        print(f"[Reappearance] {trigger}; returning with {effect} effect.")
+        return True
+
+    def begin_gesture_reappearance(observed_effect: str | None, now: float) -> bool:
+        if state.phase != "vanished":
+            reappearance_gesture_hold.reset()
+            return False
+        effect = matching_reappearance_effect(last_triggered_effect, observed_effect)
+        if effect is None:
+            reappearance_gesture_hold.update(False, now)
+            return False
+        if not reappearance_gesture_hold.update(True, now):
+            return False
+        return finish_reappearance(effect, now, "matching vanish gesture held steadily")
+
+    def begin_fist_reappearance(now: float) -> bool:
         if state.phase != "vanished":
             reappearance_hold.reset()
             return False
         hands = getattr(recognizer, "last_hand_landmarks", ())
         if not reappearance_hold.update(hands, now):
             return False
-        effect = last_triggered_effect
-        if not start_reappearance(state, effect, now):
-            return False
-        reappearance_hold.reset()
-        vanished_frame = None
-        last_mask = None
-        last_mask_at = float("-inf")
-        (play_teleport if effect == "goku" else play_vanish)()
-        print(f"[Reappearance] Closed fist held for 0.5s; returning with {effect} effect.")
-        return True
+        return finish_reappearance(last_triggered_effect, now, "closed fist held for 0.5s")
 
     try:
         while True:
@@ -1201,68 +1222,47 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                                     cache=log_cache)
                 display = vanished_frame
 
-                if mode == "all":
-                    cooldown_elapsed = now - (state.vanish_started or 0.0)
-                    if now - state.last_gesture_check >= 1.0 / args.gesture_fps:
-                        state.last_gesture_check = now
-                        rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
-                        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-                        action, val, tip = recognizer.update(mp_image, elapsed_ms, now)
-
-                        if action == "goku":
-                            if cooldown_elapsed >= 2.0:
-                                last_triggered_effect = "goku"
-                                state.phase = "goku_reappearing"
-                                state.vanish_started = time.perf_counter()
-                                vanished_frame = None
-                                play_teleport()
-                                charging_progress = 0.0
-                                charging_tip = None
-                                print("[All-In-One] Goku Teleport return (2s cooldown complete)!!")
-                            else:
-                                recognizer.reset()
-                        # Peace sign (action == 'normal') only vanishes, does NOT reappear.
+                if now - state.last_gesture_check >= 1.0 / getattr(args, "gesture_fps", 12.0):
+                    state.last_gesture_check = now
+                    rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
+                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                    if mode == "all":
+                        action, _, _ = recognizer.update(mp_image, elapsed_ms, now)
+                        cooldown_elapsed = now - (state.vanish_started or 0.0)
+                        if action == "goku" and cooldown_elapsed < 2.0:
+                            recognizer.reset()
+                            action = None
+                        if begin_gesture_reappearance(action, now):
+                            print(f"[All-In-One] {action.title()} return gesture accepted.")
                         begin_fist_reappearance(now)
-                elif mode == "goku":
-                    cooldown_elapsed = now - (state.vanish_started or 0.0)
-                    if now - state.last_gesture_check >= 1.0 / args.gesture_fps:
-                        state.last_gesture_check = now
-                        rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
-                        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                    elif mode == "goku":
+                        cooldown_elapsed = now - (state.vanish_started or 0.0)
                         hand_result = recognizer.detect_hands(mp_image, elapsed_ms)
-                        if not begin_fist_reappearance(now):
-                            if cooldown_elapsed >= 2.0:
-                                triggered, progress, tip = recognizer.update(
-                                    mp_image, elapsed_ms, now, hand_result=hand_result
-                                )
-                                if triggered:
-                                    state.phase = "goku_reappearing"
-                                    state.vanish_started = time.perf_counter()
-                                    vanished_frame = None
-                                    play_teleport()
-                                    charging_progress = 0.0
-                                    charging_tip = None
-                                    print("[Goku] Teleport return (2s cooldown complete)!!")
-                            else:
-                                recognizer.reset()
-                elif mode in ("normal", "naruto"):
-                    if now - state.last_gesture_check >= 1.0 / args.gesture_fps:
-                        state.last_gesture_check = now
-                        rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
-                        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-                        if mode == "normal":
-                            result = recognizer.primary.recognize_for_video(mp_image, elapsed_ms)
+                        if cooldown_elapsed >= 2.0:
+                            triggered, _, _ = recognizer.update(
+                                mp_image, elapsed_ms, now, hand_result=hand_result
+                            )
+                            if begin_gesture_reappearance("goku" if triggered else None, now):
+                                print("[Goku] Teleport return gesture accepted.")
                         else:
-                            result = recognizer.primary.detect_for_video(mp_image, elapsed_ms)
-                            recognizer.last_hand_count = len(result.hand_landmarks)
-                        recognizer.last_hand_landmarks = result.hand_landmarks
+                            recognizer.reset()
+                            begin_gesture_reappearance(None, now)
+                        begin_fist_reappearance(now)
+                    elif mode == "normal":
+                        name, score = recognize_gesture(recognizer, mp_image, elapsed_ms)
+                        observed = "normal" if name == "Victory" and score >= 0.62 else None
+                        begin_gesture_reappearance(observed, now)
+                        begin_fist_reappearance(now)
+                    elif mode == "naruto":
+                        joined = recognizer.recognize_joined_hands(mp_image, elapsed_ms)
+                        begin_gesture_reappearance("naruto" if joined else None, now)
                         begin_fist_reappearance(now)
 
             else:
                 mask = last_mask
                 if (
                     state.phase == "ready"
-                    and now - state.last_gesture_check >= 1.0 / args.gesture_fps
+                    and now - state.last_gesture_check >= 1.0 / getattr(args, "gesture_fps", 12.0)
                 ):
                     state.last_gesture_check = now
                     rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
@@ -1360,7 +1360,7 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                                 last_gesture_report = now
 
                 if state.phase in ("vanishing", "naruto_vanishing", "goku_vanishing", "reappearing", "naruto_reappearing", "goku_reappearing"):
-                    if mask is None or now - last_mask_at >= 1.0 / args.segmentation_fps:
+                    if mask is None or now - last_mask_at >= 1.0 / getattr(args, "segmentation_fps", 20.0):
                         if mp_image is None:
                             rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
                             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
@@ -1623,7 +1623,7 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                 set_fullscreen(state.fullscreen)
             if virtual_camera is not None:
                 virtual_camera.sleep_until_next_frame()
-            if args.profile:
+            if getattr(args, "profile", False):
                 profile_durations.append(time.perf_counter() - frame_started)
                 profile_now = time.perf_counter()
                 if profile_now - profile_window_started >= 5.0 and profile_durations:

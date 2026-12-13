@@ -81,6 +81,19 @@ class VictoryGestureTests(unittest.TestCase):
         recognizer = SimpleNamespace(recognize_for_video=lambda image, timestamp: result)
         self.assertEqual(recognize_gesture(recognizer, image, 1000)[0], "Victory")
 
+    def test_classifier_label_cannot_override_non_v_hand_landmarks(self):
+        image = SimpleNamespace(width=640, height=480)
+        raised_open_hand = landmarks(hand_points((True, True, True, True)))
+        result = SimpleNamespace(
+            hand_world_landmarks=[],
+            hand_landmarks=[raised_open_hand],
+            gestures=[[SimpleNamespace(category_name="Victory", score=0.99)]],
+        )
+        recognizer = SimpleNamespace(recognize_for_video=lambda image, timestamp: result)
+        name, score = recognize_gesture(recognizer, image, 1000)
+        self.assertEqual(name, "Hand_Detected")
+        self.assertEqual(score, 0.0)
+
     def test_existing_classifier_still_works(self):
         result = SimpleNamespace(
             hand_world_landmarks=[], hand_landmarks=[],

@@ -138,7 +138,8 @@ class NarutoVideoLoopTests(unittest.TestCase):
         capture = Mock()
         capture.read.side_effect = [(True, frame) for frame in frames]
         segmenter, recognizer = Mock(), Mock()
-        recognizer.recognize_joined_hands.return_value = True
+        joined_results = iter((True, False))
+        recognizer.recognize_joined_hands.side_effect = lambda *args: next(joined_results, False)
         sound = Mock()
         virtual = Mock(width=120, height=80)
         preview = []
@@ -150,9 +151,11 @@ class NarutoVideoLoopTests(unittest.TestCase):
             mocks.enter_context(patch.object(app, "VanishSound", return_value=sound))
             mocks.enter_context(patch.object(app, "open_virtual_camera", return_value=virtual))
             mocks.enter_context(patch.object(app, "person_mask", return_value=np.ones((80, 120), np.float32)))
-            mocks.enter_context(patch.object(app.time, "perf_counter", side_effect=(
+            naruto_times = (
                 0, 0, 0.1, 4.1, 4.3, 4.35, 4.40, 4.42, 5.05, 5.1, 5.9,
-            )))
+                6.0, 6.01, 6.1, 6.11, 6.2, 6.21, 6.3, 6.31,
+            )
+            mocks.enter_context(patch.object(app.time, "perf_counter", side_effect=naruto_times))
             mocks.enter_context(patch.object(app.cv2, "namedWindow"))
             mocks.enter_context(patch.object(app.cv2, "resizeWindow"))
             mocks.enter_context(patch.object(app.cv2, "destroyAllWindows"))
@@ -167,7 +170,7 @@ class NarutoVideoLoopTests(unittest.TestCase):
         self.assertTrue(np.any(preview[2] != frames[2]))
         self.assertTrue(np.any(preview[3] != frames[3]))
         self.assertTrue(np.any(preview[4] != frames[1]))  # Persistent log.
-        recognizer.recognize_joined_hands.assert_called_once()
+        self.assertGreaterEqual(recognizer.recognize_joined_hands.call_count, 1)
         sound.play.assert_called_once()
         sound.close.assert_called_once()
 

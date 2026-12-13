@@ -19,6 +19,50 @@ def start_reappearance(state, effect: str, now: float) -> bool:
     return True
 
 
+def matching_reappearance_effect(last_effect: str, observed_effect: str | None) -> str | None:
+    """Accept only the gesture that started the current disappearance."""
+    if last_effect in ("normal", "naruto", "goku") and observed_effect == last_effect:
+        return last_effect
+    return None
+
+
+class GestureHold:
+    """Require a gesture to persist across fresh recognizer results."""
+
+    def __init__(self, hold_seconds: float = 0.3, max_gap: float = 0.45) -> None:
+        if hold_seconds <= 0 or max_gap <= 0:
+            raise ValueError("hold_seconds and max_gap must be positive")
+        self.hold_seconds = hold_seconds
+        self.max_gap = max_gap
+        self.reset()
+
+    def reset(self) -> None:
+        self.started_at: float | None = None
+        self.last_seen_at: float | None = None
+
+    def update(self, active: bool, now: float) -> bool:
+        """Return True once after a stable gesture, allowing short inference gaps."""
+        if not math.isfinite(now):
+            self.reset()
+            return False
+        if not active:
+            if self.last_seen_at is None or now - self.last_seen_at > self.max_gap:
+                self.reset()
+            return False
+        if (
+            self.started_at is None
+            or self.last_seen_at is None
+            or now < self.last_seen_at
+            or now - self.last_seen_at > self.max_gap
+        ):
+            self.started_at = now
+        self.last_seen_at = now
+        if now - self.started_at >= self.hold_seconds:
+            self.reset()
+            return True
+        return False
+
+
 def _xy(point) -> tuple[float, float]:
     if hasattr(point, "x") and hasattr(point, "y"):
         return float(point.x), float(point.y)
