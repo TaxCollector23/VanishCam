@@ -13,6 +13,9 @@ def upright_hand(center_x, center_y=0.6, size=0.12, up=True):
     for knuckle, offset in ((5, -0.3), (9, -0.1), (13, 0.1), (17, 0.3)):
         points[knuckle] = SimpleNamespace(
             x=center_x + offset * size, y=center_y + direction * size * 0.2)
+    for knuckle in (5, 9, 13, 17):
+        tip = points[knuckle]
+        points[knuckle + 3] = SimpleNamespace(x=tip.x, y=tip.y + direction * size * 0.85)
     return points
 
 

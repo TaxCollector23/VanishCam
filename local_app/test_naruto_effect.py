@@ -39,6 +39,13 @@ class JoinedHandsTests(unittest.TestCase):
         self.assertFalse(joined_hands_from_landmarks([left, self.hand(0.83)], 640, 480))
         self.assertFalse(joined_hands_from_landmarks([left, self.hand(0.55, upward=False)], 640, 480))
 
+    def test_two_nearby_fists_do_not_trigger_substitution(self):
+        hands = [self.hand(0.45), self.hand(0.55)]
+        for hand in hands:
+            for base in (5, 9, 13, 17):
+                hand[base + 3] = hand[base]
+        self.assertFalse(joined_hands_from_landmarks(hands, 640, 480))
+
     def test_rotated_joined_hands_still_recognized(self):
         hands = [self.hand(0.45), self.hand(0.55)]
         rotated = [[SimpleNamespace(x=point.y, y=1 - point.x) for point in hand]
@@ -146,7 +153,7 @@ class NarutoVideoLoopTests(unittest.TestCase):
 
         capture.read.side_effect = read
         segmenter, recognizer = Mock(), Mock()
-        recognizer.recognize_joined_hands.side_effect = (True, True)
+        recognizer.recognize_joined_hands.side_effect = (True, True, True)
         sound = Mock()
         virtual = Mock(width=120, height=80)
         preview = []
