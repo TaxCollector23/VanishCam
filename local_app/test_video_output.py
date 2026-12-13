@@ -134,13 +134,13 @@ class VideoLoopTests(unittest.TestCase):
         frames, camera, displayed = self.run_mock_video(manual_key="3")
         np.testing.assert_array_equal(displayed[-1], frames[1])
 
-    def test_all_mode_goku_returns_after_release_without_extra_hold_or_cooldown(self):
+    def test_all_mode_remembers_goku_repeat_during_vanish(self):
         frame = np.full((24, 40, 3), 140, np.uint8)
         clean = np.full_like(frame, 30)
         schedule = iter([
-            (4.0, clean), (4.1, frame), (4.2, frame), (4.75, frame), (4.8, frame),
-            (4.9, frame), (5.04, frame), (5.13, frame), (5.4, frame),
-            (5.48, frame), (6.0, frame),
+            (4.0, clean), (4.1, frame), (4.36, frame), (4.40, frame),
+            (4.49, frame), (4.53, frame), (4.79, frame), (4.90, frame),
+            (5.15, frame), (5.41, frame), (5.52, frame),
         ])
         now = 0.0
 
@@ -149,12 +149,13 @@ class VideoLoopTests(unittest.TestCase):
             now, image = next(schedule)
             return True, image
 
-        def observe(image, timestamp, now):
-            if now in (4.9, 5.04):
+        def observe(image, timestamp, now, *, target):
+            self.assertEqual(target, None if now <= 4.36 or now == 5.52 else "goku")
+            if now in (4.40, 4.49):
                 recognizer.active_effect = None
                 return None, 0, None
             recognizer.active_effect = "goku"
-            if now in (4.1, 5.13):
+            if now in (4.1, 4.53):
                 return "goku_charging", 0.5, (20, 10)
             return "goku", 1.0, (20, 10)
 
@@ -165,7 +166,7 @@ class VideoLoopTests(unittest.TestCase):
         preview = []
         with ExitStack() as mocks:
             for name, value in (
-                ("parse_args", arguments(mode="all", virtual_camera=False)),
+                ("parse_args", arguments(mode="all", virtual_camera=False, gesture_fps=30.0)),
                 ("download_models", None), ("open_camera", capture),
                 ("create_tasks", (Mock(), recognizer)), ("VanishSound", Mock()),
                 ("person_mask", np.ones((24, 40), np.float32)),
@@ -180,7 +181,6 @@ class VideoLoopTests(unittest.TestCase):
             self.assertEqual(app.run(), 0)
 
         self.assertFalse(np.array_equal(preview[1], frame))  # Charging effect renders.
-        np.testing.assert_array_equal(preview[4], clean)
         np.testing.assert_array_equal(preview[7], clean)
         np.testing.assert_array_equal(preview[-1], frame)
         report.assert_any_call("[Reappearance] matching vanish gesture; returning with goku effect.")

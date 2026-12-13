@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 
-EFFECT_SECONDS = 1.45
+EFFECT_SECONDS = 0.85
 LOG_PATH = Path(__file__).resolve().parent / "assets" / "substitution_log.png"
 
 
@@ -33,26 +33,37 @@ def joined_hands_from_landmarks(
 
     size = sum(scale) * 0.5
     directions = [hand[9] - hand[0] for hand in points]
-    norm_d0 = np.linalg.norm(directions[0])
-    norm_d1 = np.linalg.norm(directions[1])
-    alignment = float(np.dot(directions[0], directions[1]) /
-                      max(1e-6, norm_d0 * norm_d1))
-    fingertips = [hand[[8, 12, 16, 20]].mean(axis=0) for hand in points]
+    norms = [float(np.linalg.norm(direction)) for direction in directions]
+    if min(norms) < 1e-6:
+        return False
+    axes = [direction / length for direction, length in zip(directions, norms)]
+    alignment = float(np.dot(*axes))
+    tips = [hand[[8, 12, 16, 20]] for hand in points]
+    # Require extended fingers pointing away from the wrists on both hands.
+    for hand, axis, palm_size in zip(points, axes, scale):
+        if not fingers_extended(hand, axis, palm_size):
+            return False
+    fingertips = [tip.mean(axis=0) for tip in tips]
     palm_dist = float(np.linalg.norm(palms[0] - palms[1]))
     tip_dist = float(np.linalg.norm(fingertips[0] - fingertips[1]))
 
     # Both palms must be joined together:
     # 1. Palms touching or very close: palm_dist < size * 1.15
     # 2. Fingertips touching or very close: tip_dist < size * 1.25
-    # 3. Both hands oriented in the same general direction: alignment > 0.35
+    # 3. Both hands oriented in the same general direction: alignment > 0.65
     if (
-        alignment > 0.35
+        alignment > 0.65
         and palm_dist < size * 1.15
         and tip_dist < size * 1.25
     ):
         return True
 
     return False
+
+
+def fingers_extended(points: np.ndarray, axis: np.ndarray, palm_size: float) -> bool:
+    fingers = points[[8, 12, 16, 20]] - points[[5, 9, 13, 17]]
+    return np.count_nonzero(fingers @ axis > 0.30 * palm_size) >= 3
 
 
 class JoinTracker:
@@ -82,7 +93,11 @@ class JoinTracker:
                    float(np.linalg.norm(points[0] - points[9])))
         if size < 6.0:
             return None
-        return points[[0, 5, 9, 13, 17]].mean(axis=0), size, (points[9] - points[0]) / size
+        direction = points[9] - points[0]
+        length = np.linalg.norm(direction)
+        if length < 1e-6 or not fingers_extended(points, direction / length, size):
+            return None
+        return points[[0, 5, 9, 13, 17]].mean(axis=0), size, direction / size
 
     def update(self, hands, width: int, height: int, now: float) -> bool:
         measured = [m for m in (self._measure(hand, width, height) for hand in hands or []) if m]
@@ -208,7 +223,6 @@ def render_smoke(
     if fade <= 0.01:
         return
 
-    smoke_canvas = np.zeros((height, width), dtype=np.float32)
     base_radius = int(size * 0.38 * (0.55 + 0.95 * expansion))
 
     puffs = (
@@ -221,19 +235,32 @@ def render_smoke(
         ( 0.25,  0.35, 0.85),
         ( 0.0,  -0.35, 0.60),
     )
-    for ox, oy, scale in puffs:
-        px = int(center_x + ox * size * (0.8 + 0.4 * expansion))
-        py = int(center_y + oy * size * (0.8 + 0.4 * expansion))
-        r = int(base_radius * scale)
-        if r > 2:
-            cv2.circle(smoke_canvas, (px, py), r, 1.0, -1)
+    sigma = size * 0.08
+    circles = [
+        (int(center_x + ox * size * (0.8 + 0.4 * expansion)),
+         int(center_y + oy * size * (0.8 + 0.4 * expansion)),
+         int(base_radius * scale))
+        for ox, oy, scale in puffs
+    ]
+    padding = math.ceil(4 * sigma)
+    left = max(0, min(x - radius for x, _, radius in circles) - padding)
+    right = min(width, max(x + radius for x, _, radius in circles) + padding + 1)
+    top = max(0, min(y - radius for _, y, radius in circles) - padding)
+    bottom = min(height, max(y + radius for _, y, radius in circles) + padding + 1)
+    if right <= left or bottom <= top:
+        return
+    smoke_canvas = np.zeros((bottom - top, right - left), dtype=np.float32)
+    for x, y, radius in circles:
+        if radius > 2:
+            cv2.circle(smoke_canvas, (x - left, y - top), radius, 1.0, -1)
 
-    smoke_canvas = cv2.GaussianBlur(smoke_canvas, (0, 0), sigmaX=size * 0.08, sigmaY=size * 0.08)
+    smoke_canvas = cv2.GaussianBlur(smoke_canvas, (0, 0), sigmaX=sigma, sigmaY=sigma)
     smoke_mask = np.clip(smoke_canvas * fade * 1.15, 0.0, 0.95)[:, :, None]
+    region = frame[top:bottom, left:right]
 
     smoke_color = np.array([238, 242, 246], dtype=np.float32)
-    frame[:] = np.clip(
-        frame.astype(np.float32) * (1.0 - smoke_mask) + smoke_color * smoke_mask,
+    region[:] = np.clip(
+        region.astype(np.float32) * (1.0 - smoke_mask) + smoke_color * smoke_mask,
         0, 255,
     ).astype(np.uint8)
 
@@ -247,14 +274,16 @@ def render_substitution(
     elapsed_seconds: float,
     cache: dict[int, np.ndarray] | None = None,
 ) -> np.ndarray:
-    output = frame.copy()
     progress = min(1.0, elapsed_seconds / EFFECT_SECONDS)
 
     # 1. Ninja dissolves/vanishes
     ninja_visibility = max(0.0, 1.0 - (progress / 0.18))
-    ninja_alpha = mask * ninja_visibility
-    alpha_3 = ninja_alpha[:, :, None]
-    output = (output.astype(np.float32) * alpha_3 + background.astype(np.float32) * (1.0 - alpha_3)).astype(np.uint8)
+    if ninja_visibility > 0:
+        alpha = (mask * ninja_visibility)[:, :, None]
+        output = (frame.astype(np.float32) * alpha +
+                  background.astype(np.float32) * (1.0 - alpha)).astype(np.uint8)
+    else:
+        output = background.copy()
 
     # 2. Substitution Log and smoke
     if anchor is not None:

@@ -185,7 +185,7 @@ class GestureRelease:
             return False
         if self.released_at is None or now - self.released_at > 0.35:
             self.released_at = now
-        if now - self.released_at < 0.12:
+        if now - self.released_at < 0.075:
             return False
         self.effect = None
         return True

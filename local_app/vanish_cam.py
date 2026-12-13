@@ -74,9 +74,9 @@ MODEL_URLS = {
 
 CALIBRATION_SECONDS = 4.0
 BACKGROUND_SAMPLE_SECONDS = 0.55
-VANISH_SECONDS = 1.15
+VANISH_SECONDS = 0.65
 GESTURE_INTERVAL_SECONDS = 0.14
-PEACE_HOLD_SECONDS = 0.25
+PEACE_HOLD_SECONDS = 0.22
 PEACE_MAX_DRIFT = 0.040
 
 
@@ -814,17 +814,21 @@ class UniversalTracker:
         self.active_effect = None
 
     def update(
-        self, image: mp.Image, timestamp_ms: int, now: float
+        self, image: mp.Image, timestamp_ms: int, now: float, *, target: str | None = None
     ) -> tuple[str | None, float, tuple[int, int] | None]:
         hand_result = self.gesture_recognizer.recognize_for_video(image, timestamp_ms)
         self.last_hand_landmarks = hand_result.hand_landmarks
         self.last_hand_count = len(hand_result.hand_landmarks)
-        triggered, progress, tip = self.goku.update(image, timestamp_ms, now, hand_result)
-        self.active_effect = self.goku.active_effect
-        if self.active_effect == "goku":
-            self.peace_hold_started = None
-            self.join_tracker.reset()
-            return ("goku" if triggered else "goku_charging"), progress, tip
+        self.active_effect = None
+        if target in (None, "goku"):
+            triggered, progress, tip = self.goku.update(image, timestamp_ms, now, hand_result)
+            self.active_effect = self.goku.active_effect
+            if self.active_effect == "goku":
+                self.peace_hold_started = None
+                self.join_tracker.reset()
+                return ("goku" if triggered else "goku_charging"), progress, tip
+            if target == "goku":
+                return None, 0.0, None
 
         # 2. Check Peace Sign (Normal Vanish: V-sign)
         is_peace = False
@@ -880,6 +884,10 @@ class UniversalTracker:
             self.peace_hold_started = None
             self.last_peace_pos = None
 
+        if target == "normal":
+            self.active_effect = "normal" if peace_candidate else None
+            return ("normal", peace_score, None) if is_peace else (None, 0.0, None)
+
         # 3. Naruto Substitution Jutsu (2 hands with palms joined together)
         naruto_detected = joined_hands_from_landmarks(
             hand_result.hand_landmarks,
@@ -919,7 +927,7 @@ class UniversalTracker:
         self.active_effect = "normal" if peace_candidate else "naruto" if naruto_detected else None
 
         # Peace sign strictly triggers normal dissolve vanish only
-        if is_peace:
+        if is_peace and target is None:
             return "normal", peace_score, None
 
         # Naruto move strictly triggers log conversion substitution only
@@ -1092,6 +1100,8 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
     charging_tip: tuple[int, int] | None = None
     charging_progress = 0.0
     current_camera_index = args.camera
+    pending_return = False
+    vanish_phases = ("vanishing", "naruto_vanishing", "goku_vanishing")
     last_triggered_effect = "goku" if mode in ("all", "goku") else mode
     started = time.perf_counter()
     profile_window_started = started
@@ -1103,7 +1113,8 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
 
     def begin_vanish(effect: str, now: float) -> None:
         nonlocal last_triggered_effect, vanished_frame, log_anchor, last_mask
-        nonlocal charging_progress, charging_tip
+        nonlocal charging_progress, charging_tip, pending_return
+        pending_return = False
         last_triggered_effect = effect
         state.phase = {"goku": "goku_vanishing", "naruto": "naruto_vanishing",
                        "normal": "vanishing"}[effect]
@@ -1116,9 +1127,10 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
         (play_teleport if effect == "goku" else play_vanish)()
 
     def finish_reappearance(effect: str, now: float, trigger: str) -> bool:
-        nonlocal vanished_frame, last_mask, last_mask_at
+        nonlocal vanished_frame, last_mask, last_mask_at, pending_return
         if state.phase != "vanished" or not start_reappearance(state, effect, now):
             return False
+        pending_return = False
         reappearance_hold.reset()
         naruto_hold.reset()
         normal_hold.reset()
@@ -1131,17 +1143,11 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
         print(f"[Reappearance] {trigger}; returning with {effect} effect.")
         return True
 
-    def begin_gesture_reappearance(observed_effect: str | None, now: float) -> bool:
-        effect = matching_reappearance_effect(last_triggered_effect, observed_effect)
-        if effect and finish_reappearance(effect, now, "matching vanish gesture"):
-            gesture_release.lock(effect)
-            return True
-        return False
-
     def detect_action(image, timestamp_ms, now):
         progress, tip = 0.0, None
         if mode == "all":
-            action, progress, tip = recognizer.update(image, timestamp_ms, now)
+            target = None if state.phase == "ready" else last_triggered_effect
+            action, progress, tip = recognizer.update(image, timestamp_ms, now, target=target)
             if action == "goku_charging":
                 action = None
             active = recognizer.active_effect
@@ -1199,6 +1205,24 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
 
             elapsed_ms = int((now - started) * 1000)
             mp_image = None
+            action = None
+            if (
+                background is not None and state.phase != "calibrating"
+                and now - state.last_gesture_check >= 1.0 / getattr(args, "gesture_fps", 12.0)
+            ):
+                state.last_gesture_check = now
+                rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
+                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                action, charging_progress, charging_tip = detect_action(mp_image, elapsed_ms, now)
+                if args.gesture_debug and (action or now - last_gesture_report >= 0.5):
+                    print(f"[Gesture] phase={state.phase}, action={action}, "
+                          f"hands={len(recognizer.last_hand_landmarks)}")
+                    last_gesture_report = now
+
+                if state.phase in vanish_phases or state.phase == "vanished":
+                    if matching_reappearance_effect(last_triggered_effect, action):
+                        pending_return = True
+                        gesture_release.lock(last_triggered_effect)
 
             if state.phase == "calibrating":
                 elapsed = now - state.calibration_started
@@ -1247,32 +1271,18 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                                     cache=log_cache)
                 display = vanished_frame
 
-                if now - state.last_gesture_check >= 1.0 / getattr(args, "gesture_fps", 12.0):
-                    state.last_gesture_check = now
-                    rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
-                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-                    action, _, _ = detect_action(mp_image, elapsed_ms, now)
-                    if not begin_gesture_reappearance(action, now):
-                        begin_fist_reappearance(now)
+                if pending_return:
+                    finish_reappearance(last_triggered_effect, now, "matching vanish gesture")
+                elif mp_image is not None:
+                    begin_fist_reappearance(now)
 
             else:
                 mask = last_mask
-                if (
-                    state.phase == "ready"
-                    and now - state.last_gesture_check >= 1.0 / getattr(args, "gesture_fps", 12.0)
-                ):
-                    state.last_gesture_check = now
-                    rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
-                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-                    action, charging_progress, charging_tip = detect_action(mp_image, elapsed_ms, now)
-                    if args.gesture_debug and (action or now - last_gesture_report >= 0.5):
-                        print(f"[Gesture] action={action}, hands={len(recognizer.last_hand_landmarks)}")
-                        last_gesture_report = now
-                    if action:
-                        gesture_release.lock(action)
-                        begin_vanish(action, now)
-                        mask = None
-                        print(f"[Vanish] {action} gesture accepted.")
+                if state.phase == "ready" and action:
+                    gesture_release.lock(action)
+                    begin_vanish(action, now)
+                    mask = None
+                    print(f"[Vanish] {action} gesture accepted.")
 
                 if state.phase in ("vanishing", "naruto_vanishing", "goku_vanishing", "reappearing", "naruto_reappearing", "goku_reappearing"):
                     if mask is None or now - last_mask_at >= 1.0 / getattr(args, "segmentation_fps", 20.0):
@@ -1353,6 +1363,9 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                     if state.phase == "vanished":
                         vanished_frame = background.copy()
 
+            if state.phase == "vanished" and pending_return:
+                finish_reappearance(last_triggered_effect, now, "matching vanish gesture")
+
             if virtual_camera is not None:
                 send_virtual_frame(virtual_camera, display)
             cv2.imshow(WINDOW_NAME, display)
@@ -1375,6 +1388,7 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                 charging_progress = 0.0
                 charging_tip = None
                 background_samples.clear()
+                pending_return = False
                 calibration_remaining = None
                 print("[Webcam] Step out of frame for 4 seconds: capturing new background.")
             elif key == ord("c"):
@@ -1400,6 +1414,7 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                             charging_progress = 0.0
                             charging_tip = None
                             background_samples.clear()
+                            pending_return = False
                             calibration_remaining = None
                             break
                         test_cap.release()
@@ -1414,6 +1429,7 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                     )
                     begin_vanish(effect, time.perf_counter())
                 elif key == ord("r") and state.phase != "calibrating":
+                    pending_return = False
                     state.phase = "ready"
                     state.vanish_started = None
                     last_mask = None
