@@ -1142,6 +1142,8 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
         progress, tip = 0.0, None
         if mode == "all":
             action, progress, tip = recognizer.update(image, timestamp_ms, now)
+            if action == "goku_charging":
+                action = None
             active = recognizer.active_effect
         elif mode == "goku":
             confirmed, progress, tip = recognizer.update(image, timestamp_ms, now)

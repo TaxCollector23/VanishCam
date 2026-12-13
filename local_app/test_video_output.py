@@ -138,7 +138,7 @@ class VideoLoopTests(unittest.TestCase):
         frame = np.full((24, 40, 3), 140, np.uint8)
         clean = np.full_like(frame, 30)
         schedule = iter([
-            (4.0, clean), (4.1, frame), (4.7, frame), (4.8, frame),
+            (4.0, clean), (4.1, frame), (4.2, frame), (4.75, frame), (4.8, frame),
             (4.9, frame), (5.04, frame), (5.13, frame), (5.4, frame),
             (5.48, frame), (6.0, frame),
         ])
@@ -154,7 +154,9 @@ class VideoLoopTests(unittest.TestCase):
                 recognizer.active_effect = None
                 return None, 0, None
             recognizer.active_effect = "goku"
-            return ("goku_charging" if now == 5.13 else "goku"), 1, (20, 10)
+            if now in (4.1, 5.13):
+                return "goku_charging", 0.5, (20, 10)
+            return "goku", 1.0, (20, 10)
 
         capture = Mock()
         capture.read.side_effect = read
@@ -173,12 +175,13 @@ class VideoLoopTests(unittest.TestCase):
             for name in ("namedWindow", "resizeWindow", "destroyAllWindows", "setWindowTitle"):
                 mocks.enter_context(patch.object(app.cv2, name))
             mocks.enter_context(patch.object(app.cv2, "imshow", side_effect=lambda _, image: preview.append(image.copy())))
-            mocks.enter_context(patch.object(app.cv2, "waitKey", side_effect=[0] * 9 + [ord("q")]))
+            mocks.enter_context(patch.object(app.cv2, "waitKey", side_effect=[0] * 10 + [ord("q")]))
             report = mocks.enter_context(patch("builtins.print"))
             self.assertEqual(app.run(), 0)
 
-        np.testing.assert_array_equal(preview[3], clean)
-        np.testing.assert_array_equal(preview[6], clean)
+        self.assertFalse(np.array_equal(preview[1], frame))  # Charging effect renders.
+        np.testing.assert_array_equal(preview[4], clean)
+        np.testing.assert_array_equal(preview[7], clean)
         np.testing.assert_array_equal(preview[-1], frame)
         report.assert_any_call("[Reappearance] matching vanish gesture; returning with goku effect.")
         self.assertEqual(sum(call.args == ("[Vanish] goku gesture accepted.",)
