@@ -23,10 +23,4 @@ if ! "$PY" -c "import cv2, mediapipe, numpy, pygame, pyvirtualcam" >/dev/null 2>
   "$PY" -m pip install -q -r local_app/requirements.txt || fail "Could not install the packages."
 fi
 
-# The first run needs camera permission. Wait for the user to allow it instead of failing.
-echo "[VanishCam] Starting. If your Mac asks to use the camera, click Allow."
-for _ in $(seq 1 45); do
-  "$PY" -c "import cv2, sys; sys.exit(0 if cv2.VideoCapture(0).isOpened() else 1)" >/dev/null 2>&1 && break
-  sleep 2
-done
 "$PY" local_app/vanish_cam.py "$@" || fail "If the camera was blocked, turn on Terminal in System Settings > Privacy & Security > Camera, then try again."

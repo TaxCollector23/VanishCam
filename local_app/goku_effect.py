@@ -25,30 +25,9 @@ RIGHT_TEMPLE_INDICES = (338, 297, 332)
 ALL_FOREHEAD_INDICES = FOREHEAD_CENTER_INDICES + LEFT_TEMPLE_INDICES + RIGHT_TEMPLE_INDICES
 
 
-def goku_pose_from_landmarks(
-    hand_landmarks_list,
-    face_landmarks_list,
-    width: int,
-    height: int,
-    last_face_box: tuple[float, float, float, float] | None = None,
-) -> tuple[bool, tuple[int, int] | None, tuple[float, float, float, float] | None]:
-    """Recognize two joined fingers (index + middle) placed at the forehead/temple."""
-    current_face_box = last_face_box
-    face_pts = None
-
-    if face_landmarks_list and len(face_landmarks_list) > 0:
-        face = face_landmarks_list[0]
-        if len(face) >= 468:
-            xs = [p.x for p in face]
-            ys = [p.y for p in face]
-            fx1, fy1, fx2, fy2 = min(xs), min(ys), max(xs), max(ys)
-            current_face_box = (fx1, fy1, fx2, fy2)
-            face_pts = face
-
-    if not hand_landmarks_list:
-        return False, None, current_face_box
-
-    for hand in hand_landmarks_list:
+def joined_fingertips(hands):
+    """Yield the midpoint of each hand making the two-finger pose."""
+    for hand in hands:
         if len(hand) < 21:
             continue
 
@@ -106,9 +85,34 @@ def goku_pose_from_landmarks(
         if not (index_extended and middle_extended and ring_folded and pinky_folded and fingers_joined):
             continue
 
-        # Midpoint of the two joined fingertips
-        tip_x = float((index_tip[0] + middle_tip[0]) * 0.5)
-        tip_y = float((index_tip[1] + middle_tip[1]) * 0.5)
+        yield float((index_tip[0] + middle_tip[0]) * 0.5), float((index_tip[1] + middle_tip[1]) * 0.5)
+
+
+def goku_pose_from_landmarks(
+    hand_landmarks_list,
+    face_landmarks_list,
+    width: int,
+    height: int,
+    last_face_box: tuple[float, float, float, float] | None = None,
+    *,
+    fingertips=None,
+) -> tuple[bool, tuple[int, int] | None, tuple[float, float, float, float] | None]:
+    """Recognize two joined fingers (index + middle) placed at the forehead/temple."""
+    current_face_box = last_face_box
+    face_pts = None
+
+    if face_landmarks_list and len(face_landmarks_list) > 0:
+        face = face_landmarks_list[0]
+        if len(face) >= 468:
+            xs = [p.x for p in face]
+            ys = [p.y for p in face]
+            fx1, fy1, fx2, fy2 = min(xs), min(ys), max(xs), max(ys)
+            current_face_box = (fx1, fy1, fx2, fy2)
+            face_pts = face
+
+    if fingertips is None:
+        fingertips = joined_fingertips(hand_landmarks_list)
+    for tip_x, tip_y in fingertips:
         pixel_pos = (int(tip_x * width), int(tip_y * height))
 
         # Check fingers placed at the forehead / temple area

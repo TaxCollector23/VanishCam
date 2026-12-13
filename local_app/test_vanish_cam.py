@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock
 from types import SimpleNamespace
 
 import numpy as np
@@ -80,6 +81,19 @@ class VictoryGestureTests(unittest.TestCase):
         )
         recognizer = SimpleNamespace(recognize_for_video=lambda image, timestamp: result)
         self.assertEqual(recognize_gesture(recognizer, image, 1000)[0], "Victory")
+
+    def test_classifier_label_cannot_override_non_v_hand_landmarks(self):
+        image = SimpleNamespace(width=640, height=480)
+        raised_open_hand = landmarks(hand_points((True, True, True, True)))
+        result = SimpleNamespace(
+            hand_world_landmarks=[],
+            hand_landmarks=[raised_open_hand],
+            gestures=[[SimpleNamespace(category_name="Victory", score=0.99)]],
+        )
+        recognizer = SimpleNamespace(recognize_for_video=lambda image, timestamp: result)
+        name, score = recognize_gesture(recognizer, image, 1000)
+        self.assertEqual(name, "Hand_Detected")
+        self.assertEqual(score, 0.0)
 
     def test_existing_classifier_still_works(self):
         result = SimpleNamespace(
@@ -226,6 +240,17 @@ class UniversalTrackerTests(unittest.TestCase):
         self.image = mp.Image(
             image_format=mp.ImageFormat.SRGB, data=np.zeros((480, 640, 3), dtype=np.uint8)
         )
+
+    def test_idle_tracker_skips_face_and_alternate_inference(self):
+        idle = SimpleNamespace(hand_landmarks=[], hand_world_landmarks=[], gestures=[])
+        faces = Mock()
+        alternate = Mock()
+        gesture = SimpleNamespace(recognize_for_video=lambda image, timestamp: idle)
+        tracker = UniversalTracker(gesture, faces, alternate)
+        for index in range(24):
+            self.assertIsNone(tracker.update(self.image, index * 83, index * 0.083)[0])
+        faces.detect_for_video.assert_not_called()
+        alternate.recognize.assert_not_called()
 
     def test_goku_charging_and_trigger(self):
         face = [SimpleNamespace(x=0.5, y=0.35) for _ in range(468)]
