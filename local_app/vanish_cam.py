@@ -32,6 +32,7 @@ try:
         load_log, overlay_log, render_substitution, substitution_anchor,
     )
     from .vanish_sound import SOUND_PATH, VanishSound
+    from .reappearance import ClosedFistHold, start_reappearance
 except ImportError:
     from goku_effect import (
         GOKU_HOLD_SECONDS, GOKU_TELEPORT_SECONDS, TELEPORT_SOUND_PATH,
@@ -43,6 +44,7 @@ except ImportError:
         load_log, overlay_log, render_substitution, substitution_anchor,
     )
     from vanish_sound import SOUND_PATH, VanishSound
+    from reappearance import ClosedFistHold, start_reappearance
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -104,6 +106,9 @@ def parse_args() -> argparse.Namespace:
         "--no-mirror", action="store_true", help="Do not mirror the webcam"
     )
     parser.add_argument("--fps", type=positive_fps, default=30.0, help="Maximum FPS for virtual output (default: 30)")
+    parser.add_argument("--gesture-fps", type=positive_fps, default=12.0, help="Maximum hand/face inference rate (default: 12)")
+    parser.add_argument("--segmentation-fps", type=positive_fps, default=20.0, help="Maximum person-mask inference rate (default: 20)")
+    parser.add_argument("--profile", action="store_true", help="Report rolling preview throughput and frame latency")
     parser.add_argument(
         "--virtual-camera", action=argparse.BooleanOptionalAction, default=None,
         help="Require virtual webcam; enabled by default if available. --no-virtual-camera disables it",
@@ -587,9 +592,11 @@ class MultiViewGestureRecognizer:
         self.preferred_crop: str | None = None
         self.next_retry_ms = 0
         self.retry_cursor = 0
+        self.last_hand_landmarks = []
 
     def recognize_gesture(self, image: mp.Image, timestamp_ms: int) -> tuple[str, float]:
         result = self.primary.recognize_for_video(image, timestamp_ms)
+        self.last_hand_landmarks = result.hand_landmarks
         best = classify_gesture_result(result, image)
         if best[0] == "Victory":
             self.preferred_rotation = None
@@ -652,11 +659,13 @@ class MultiViewHandLandmarker:
         self.preferred_view: tuple[str, int] | None = None
         self.next_retry_ms = 0
         self.last_hand_count = 0
+        self.last_hand_landmarks = []
         self.retry_cursor = 0
         self.join_tracker = JoinTracker()
 
     def recognize_joined_hands(self, image: mp.Image, timestamp_ms: int) -> bool:
         result = self.primary.detect_for_video(image, timestamp_ms)
+        self.last_hand_landmarks = result.hand_landmarks
         self.last_hand_count = len(result.hand_landmarks)
         merged = self.join_tracker.update(
             result.hand_landmarks, image.width, image.height, timestamp_ms / 1000.0)
@@ -717,12 +726,21 @@ class GokuTracker:
         self.hold_started: float | None = None
         self.last_detected_time: float = 0.0
         self.last_tip_pos: tuple[int, int] | None = None
+        self.last_hand_landmarks = []
+
+    def detect_hands(self, image: mp.Image, timestamp_ms: int):
+        hand_result = self.hand_landmarker.detect_for_video(image, timestamp_ms)
+        self.last_hand_landmarks = hand_result.hand_landmarks
+        return hand_result
 
     def update(
-        self, image: mp.Image, timestamp_ms: int, now: float
+        self, image: mp.Image, timestamp_ms: int, now: float, hand_result=None
     ) -> tuple[bool, float, tuple[int, int] | None]:
         face_result = self.face_landmarker.detect_for_video(image, timestamp_ms)
-        hand_result = self.hand_landmarker.detect_for_video(image, timestamp_ms)
+        if hand_result is None:
+            hand_result = self.detect_hands(image, timestamp_ms)
+        else:
+            self.last_hand_landmarks = hand_result.hand_landmarks
 
         detected, tip_pos, self.last_face_box = goku_pose_from_landmarks(
             hand_result.hand_landmarks,
@@ -783,6 +801,7 @@ class UniversalTracker:
         self.last_detected_time: float = 0.0
         self.last_tip_pos: tuple[int, int] | None = None
         self.last_hand_count: int = 0
+        self.last_hand_landmarks = []
         self.next_naruto_retry_ms: int = 0
         self.peace_hold_started: float | None = None
         self.last_peace_time: float = 0.0
@@ -794,6 +813,7 @@ class UniversalTracker:
     ) -> tuple[str | None, float, tuple[int, int] | None]:
         face_result = self.face_landmarker.detect_for_video(image, timestamp_ms)
         hand_result = self.gesture_recognizer.recognize_for_video(image, timestamp_ms)
+        self.last_hand_landmarks = hand_result.hand_landmarks
         self.last_hand_count = len(hand_result.hand_landmarks)
 
         # 1. Goku Instant Transmission (2 joined fingers touching forehead/temple)
@@ -1062,6 +1082,7 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
     state = AppState(
         calibration_started=time.perf_counter(), fullscreen=args.fullscreen
     )
+    reappearance_hold = ClosedFistHold(hold_seconds=0.5)
     if state.fullscreen:
         set_fullscreen(True)
 
@@ -1084,13 +1105,35 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
     last_triggered_effect = "goku" if mode in ("all", "goku") else mode
     goku_reappeared_at = 0.0
     started = time.perf_counter()
+    profile_window_started = started
+    profile_durations: list[float] = []
     print("[Webcam] Step out of frame for 4 seconds to capture background.")
     if mode == "all":
         print("[Webcam] ALL-IN-ONE ACTIVE: Goku, Naruto, and Peace sign available simultaneously!")
     print("[Webcam] Controls: 1 Normal, 2 Naruto, 3 Goku, R reappear, C switch camera, SPACE new background, Q quit.")
 
+    def begin_fist_reappearance(now: float) -> bool:
+        nonlocal vanished_frame, last_mask, last_mask_at
+        if state.phase != "vanished":
+            reappearance_hold.reset()
+            return False
+        hands = getattr(recognizer, "last_hand_landmarks", ())
+        if not reappearance_hold.update(hands, now):
+            return False
+        effect = last_triggered_effect
+        if not start_reappearance(state, effect, now):
+            return False
+        reappearance_hold.reset()
+        vanished_frame = None
+        last_mask = None
+        last_mask_at = float("-inf")
+        (play_teleport if effect == "goku" else play_vanish)()
+        print(f"[Reappearance] Closed fist held for 0.5s; returning with {effect} effect.")
+        return True
+
     try:
         while True:
+            frame_started = time.perf_counter()
             ok, camera_frame = capture.read()
             if not ok:
                 raise RuntimeError("Webcam stopped providing video frames.")
@@ -1107,6 +1150,8 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
             if (mode in ("all", "normal")) and (dissolve_field is None or dissolve_field.shape != (height, width)):
                 dissolve_field, sparkle_noise = make_dissolve_fields(height, width)
             now = time.perf_counter()
+            if state.phase != "vanished":
+                reappearance_hold.reset()
 
             elapsed_ms = int((now - started) * 1000)
             mp_image = None
@@ -1158,7 +1203,7 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
 
                 if mode == "all":
                     cooldown_elapsed = now - (state.vanish_started or 0.0)
-                    if now - state.last_gesture_check >= 0.06:
+                    if now - state.last_gesture_check >= 1.0 / args.gesture_fps:
                         state.last_gesture_check = now
                         rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
                         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
@@ -1177,32 +1222,47 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                             else:
                                 recognizer.reset()
                         # Peace sign (action == 'normal') only vanishes, does NOT reappear.
-                        # Keyboard [R] or [1] can be used to reappear from normal vanish.
+                        begin_fist_reappearance(now)
                 elif mode == "goku":
                     cooldown_elapsed = now - (state.vanish_started or 0.0)
-                    if cooldown_elapsed >= 2.0:
-                        if now - state.last_gesture_check >= 0.06:
-                            state.last_gesture_check = now
-                            rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
-                            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-                            triggered, progress, tip = recognizer.update(mp_image, elapsed_ms, now)
-                            if triggered:
-                                state.phase = "goku_reappearing"
-                                state.vanish_started = time.perf_counter()
-                                vanished_frame = None
-                                play_teleport()
-                                charging_progress = 0.0
-                                charging_tip = None
-                                print("[Goku] Teleport return (2s cooldown complete)!!")
-                    else:
-                        recognizer.reset()
+                    if now - state.last_gesture_check >= 1.0 / args.gesture_fps:
+                        state.last_gesture_check = now
+                        rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
+                        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                        hand_result = recognizer.detect_hands(mp_image, elapsed_ms)
+                        if not begin_fist_reappearance(now):
+                            if cooldown_elapsed >= 2.0:
+                                triggered, progress, tip = recognizer.update(
+                                    mp_image, elapsed_ms, now, hand_result=hand_result
+                                )
+                                if triggered:
+                                    state.phase = "goku_reappearing"
+                                    state.vanish_started = time.perf_counter()
+                                    vanished_frame = None
+                                    play_teleport()
+                                    charging_progress = 0.0
+                                    charging_tip = None
+                                    print("[Goku] Teleport return (2s cooldown complete)!!")
+                            else:
+                                recognizer.reset()
+                elif mode in ("normal", "naruto"):
+                    if now - state.last_gesture_check >= 1.0 / args.gesture_fps:
+                        state.last_gesture_check = now
+                        rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
+                        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                        if mode == "normal":
+                            result = recognizer.primary.recognize_for_video(mp_image, elapsed_ms)
+                        else:
+                            result = recognizer.primary.detect_for_video(mp_image, elapsed_ms)
+                            recognizer.last_hand_count = len(result.hand_landmarks)
+                        recognizer.last_hand_landmarks = result.hand_landmarks
+                        begin_fist_reappearance(now)
 
             else:
                 mask = last_mask
                 if (
                     state.phase == "ready"
-                    and now - state.last_gesture_check >=
-                    (0.06 if mode in ("all", "goku") else (0.08 if mode == "naruto" else GESTURE_INTERVAL_SECONDS))
+                    and now - state.last_gesture_check >= 1.0 / args.gesture_fps
                 ):
                     state.last_gesture_check = now
                     rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
@@ -1299,8 +1359,8 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                                 print(f"[Goku] Gathering Ki... {progress*100:.0f}%")
                                 last_gesture_report = now
 
-                if state.phase in ("vanishing", "naruto_vanishing", "goku_vanishing", "goku_reappearing"):
-                    if mask is None or now - last_mask_at >= 0.04:
+                if state.phase in ("vanishing", "naruto_vanishing", "goku_vanishing", "reappearing", "naruto_reappearing", "goku_reappearing"):
+                    if mask is None or now - last_mask_at >= 1.0 / args.segmentation_fps:
                         if mp_image is None:
                             rgb = cv2.cvtColor(camera_frame, cv2.COLOR_BGR2RGB)
                             mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
@@ -1318,6 +1378,18 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                     if age >= EFFECT_SECONDS:
                         state.phase = "vanished"
                         vanished_frame = display
+                elif state.phase == "naruto_reappearing":
+                    elapsed = max(0.0, time.perf_counter() - state.vanish_started)
+                    reverse_age = max(0.0, EFFECT_SECONDS - elapsed)
+                    display = render_substitution(
+                        camera_frame, background, mask_used, log_sprite, log_anchor, reverse_age, log_cache
+                    )
+                    if elapsed >= EFFECT_SECONDS:
+                        state.phase = "ready"
+                        state.vanish_started = None
+                        log_anchor = None
+                        last_mask = None
+                        last_mask_at = float("-inf")
                 elif (mode in ("all", "goku")) and state.phase == "goku_vanishing":
                     age = max(0.01, time.perf_counter() - state.vanish_started)
                     display = render_goku_teleport(
@@ -1336,6 +1408,16 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                         state.vanish_started = None
                         goku_reappeared_at = time.perf_counter()
                         print("[Goku] Reappeared! 2s cooldown before teleporting again.")
+                elif state.phase == "reappearing":
+                    progress = min(1.0, (time.perf_counter() - state.vanish_started) / VANISH_SECONDS)
+                    display = apply_dissolve(
+                        camera_frame, background, mask_used, 1.0 - progress, dissolve_field, sparkle_noise
+                    )
+                    if progress >= 1.0:
+                        state.phase = "ready"
+                        state.vanish_started = None
+                        last_mask = None
+                        last_mask_at = float("-inf")
                 elif state.phase == "ready":
                     if charging_progress > 0 and charging_tip is not None:
                         display = render_goku_charging(camera_frame, charging_tip, charging_progress)
@@ -1541,6 +1623,21 @@ def run_camera(args: argparse.Namespace, resources: ExitStack, mode: str) -> int
                 set_fullscreen(state.fullscreen)
             if virtual_camera is not None:
                 virtual_camera.sleep_until_next_frame()
+            if args.profile:
+                profile_durations.append(time.perf_counter() - frame_started)
+                profile_now = time.perf_counter()
+                if profile_now - profile_window_started >= 5.0 and profile_durations:
+                    measured_seconds = sum(profile_durations)
+                    average_ms = measured_seconds * 1000.0 / len(profile_durations)
+                    p95_ms = float(np.percentile(profile_durations, 95)) * 1000.0
+                    measured_fps = len(profile_durations) / max(measured_seconds, 1e-6)
+                    print(
+                        f"[Profile] {measured_fps:.1f} FPS; mean frame {average_ms:.1f} ms; "
+                        f"p95 {p95_ms:.1f} ms (gesture cap {args.gesture_fps:g} Hz, "
+                        f"segmentation cap {args.segmentation_fps:g} Hz)"
+                    )
+                    profile_durations.clear()
+                    profile_window_started = profile_now
     finally:
         resources.close()
 
@@ -1559,3 +1656,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
