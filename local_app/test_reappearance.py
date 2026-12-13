@@ -108,5 +108,20 @@ class ReappearanceTransitionTests(unittest.TestCase):
         self.assertIsNone(state.vanish_started)
 
 
+
+class GestureReleaseTests(unittest.TestCase):
+    def test_held_sign_survives_animation_and_a_single_dropout(self):
+        from local_app.reappearance import GestureRelease
+
+        release = GestureRelease()
+        release.lock("normal")
+        self.assertFalse(release.update("normal", 4.0))
+        self.assertFalse(release.update(None, 4.1))
+        self.assertFalse(release.update("normal", 4.3))
+        self.assertFalse(release.update(None, 4.4))
+        self.assertTrue(release.update(None, 4.55))
+        self.assertTrue(release.update("normal", 4.6))
+
+
 if __name__ == "__main__":
     unittest.main()

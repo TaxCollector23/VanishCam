@@ -62,10 +62,19 @@ class VirtualCameraTests(unittest.TestCase):
 
 
 class VideoLoopTests(unittest.TestCase):
-    def run_mock_video(self, send_error=None, gesture=("No_Hand", 0.0)):
+    def run_mock_video(self, send_error=None, gesture=("No_Hand", 0.0), manual_key="v"):
         capture = Mock()
-        frames = [np.full((24, 40, 3), color, np.uint8) for color in (10, 40, 40, 120, 160)]
-        capture.read.side_effect = [(True, frame) for frame in frames]
+        frames = [np.full((24, 40, 3), color, np.uint8)
+                  for color in (10, 40, 40, 80, 120, 160)]
+        frame_times = iter(zip((2.0, 4.0, 4.10, 4.36, 4.60, 6.0), frames))
+        now = 0.0
+
+        def read():
+            nonlocal now
+            now, frame = next(frame_times)
+            return True, frame
+
+        capture.read.side_effect = read
         segmenter, recognizer = Mock(), Mock()
         camera = Mock(width=40, height=24)
         camera.send.side_effect = send_error
@@ -77,20 +86,16 @@ class VideoLoopTests(unittest.TestCase):
             mocks.enter_context(patch.object(app, "create_tasks", return_value=(segmenter, recognizer)))
             opening = mocks.enter_context(patch.object(app, "open_virtual_camera", return_value=camera))
             mocks.enter_context(patch.object(app, "person_mask", return_value=np.ones((24, 40), np.float32)))
-            gesture_results = iter((gesture, ("No_Hand", 0.0), ("No_Hand", 0.0)))
+            gesture_results = iter((gesture, gesture))
             mocks.enter_context(patch.object(
                 app, "recognize_gesture", side_effect=lambda *args: next(gesture_results, ("No_Hand", 0.0))
             ))
-            times = (
-                0, 0, 0.1, 1.0, 2.0, 3.6, 4.0, 4.1,
-                4.2, 4.3, 4.4, 4.5, 8.4, 8.5, 8.6,
-            )
-            mocks.enter_context(patch.object(app.time, "perf_counter", side_effect=times))
+            mocks.enter_context(patch.object(app.time, "perf_counter", side_effect=lambda: now))
             mocks.enter_context(patch.object(app.cv2, "namedWindow"))
             mocks.enter_context(patch.object(app.cv2, "resizeWindow"))
             destroy = mocks.enter_context(patch.object(app.cv2, "destroyAllWindows"))
             mocks.enter_context(patch.object(app.cv2, "imshow", side_effect=lambda name, frame: displayed.append(frame.copy())))
-            keys = (0, 0, ord("v") if gesture[0] != "Victory" else 0, 0, ord("q"))
+            keys = (0, 0, ord(manual_key) if gesture[0] != "Victory" else 0, 0, 0, ord("q"))
             mocks.enter_context(patch.object(app.cv2, "waitKey", side_effect=keys))
             mocks.enter_context(patch.object(app.cv2, "putText", side_effect=AssertionError("Overlay forbidden")))
             mocks.enter_context(patch("builtins.print"))
@@ -110,19 +115,74 @@ class VideoLoopTests(unittest.TestCase):
 
     def test_preview_and_virtual_output_are_clean_in_all_phases(self):
         frames, camera, displayed = self.run_mock_video()
-        self.assertEqual(len(displayed), 5)
+        self.assertEqual(len(displayed), 6)
         for sent, preview in zip(camera.send.call_args_list, displayed):
             np.testing.assert_array_equal(sent.args[0], preview)
         np.testing.assert_array_equal(displayed[0], frames[0])  # Calibration.
         np.testing.assert_array_equal(displayed[2], frames[2])  # Ready.
-        np.testing.assert_array_equal(displayed[4], frames[1])  # Vanished: background only.
+        np.testing.assert_array_equal(displayed[5], frames[1])  # Vanished: background only.
 
     def test_first_gesture_starts_dissolve_in_preview_and_virtual_output(self):
         frames, camera, displayed = self.run_mock_video(gesture=("Victory", 0.9))
         np.testing.assert_array_equal(camera.send.call_args_list[2].args[0], displayed[2])
-        self.assertTrue(np.any(displayed[3] != frames[3]))  # Animation in progress.
-        self.assertTrue(np.any(displayed[3] != frames[1]))  # Not yet vanished.
-        np.testing.assert_array_equal(displayed[4], frames[1])  # Animation complete.
+        np.testing.assert_array_equal(displayed[3], frames[3])  # Hold just confirmed.
+        self.assertTrue(np.any(displayed[4] != frames[4]))  # Animation in progress.
+        self.assertTrue(np.any(displayed[4] != frames[1]))  # Not yet vanished.
+        np.testing.assert_array_equal(displayed[5], frames[1])  # Animation complete.
+
+    def test_goku_keyboard_effect_works_in_normal_mode(self):
+        frames, camera, displayed = self.run_mock_video(manual_key="3")
+        np.testing.assert_array_equal(displayed[-1], frames[1])
+
+    def test_all_mode_goku_returns_after_release_without_extra_hold_or_cooldown(self):
+        frame = np.full((24, 40, 3), 140, np.uint8)
+        clean = np.full_like(frame, 30)
+        schedule = iter([
+            (4.0, clean), (4.1, frame), (4.7, frame), (4.8, frame),
+            (4.9, frame), (5.04, frame), (5.13, frame), (5.4, frame),
+            (5.48, frame), (6.0, frame),
+        ])
+        now = 0.0
+
+        def read():
+            nonlocal now
+            now, image = next(schedule)
+            return True, image
+
+        def observe(image, timestamp, now):
+            if now in (4.9, 5.04):
+                recognizer.active_effect = None
+                return None, 0, None
+            recognizer.active_effect = "goku"
+            return ("goku_charging" if now == 5.13 else "goku"), 1, (20, 10)
+
+        capture = Mock()
+        capture.read.side_effect = read
+        recognizer = Mock(last_hand_landmarks=[])
+        recognizer.update.side_effect = observe
+        preview = []
+        with ExitStack() as mocks:
+            for name, value in (
+                ("parse_args", arguments(mode="all", virtual_camera=False)),
+                ("download_models", None), ("open_camera", capture),
+                ("create_tasks", (Mock(), recognizer)), ("VanishSound", Mock()),
+                ("person_mask", np.ones((24, 40), np.float32)),
+            ):
+                mocks.enter_context(patch.object(app, name, return_value=value))
+            mocks.enter_context(patch.object(app.time, "perf_counter", side_effect=lambda: now))
+            for name in ("namedWindow", "resizeWindow", "destroyAllWindows", "setWindowTitle"):
+                mocks.enter_context(patch.object(app.cv2, name))
+            mocks.enter_context(patch.object(app.cv2, "imshow", side_effect=lambda _, image: preview.append(image.copy())))
+            mocks.enter_context(patch.object(app.cv2, "waitKey", side_effect=[0] * 9 + [ord("q")]))
+            report = mocks.enter_context(patch("builtins.print"))
+            self.assertEqual(app.run(), 0)
+
+        np.testing.assert_array_equal(preview[3], clean)
+        np.testing.assert_array_equal(preview[6], clean)
+        np.testing.assert_array_equal(preview[-1], frame)
+        report.assert_any_call("[Reappearance] matching vanish gesture; returning with goku effect.")
+        self.assertEqual(sum(call.args == ("[Vanish] goku gesture accepted.",)
+                             for call in report.call_args_list), 1)
 
     def test_all_devices_close_on_send_error(self):
         self.run_mock_video(send_error=RuntimeError("send failed"))

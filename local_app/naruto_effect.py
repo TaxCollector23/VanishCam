@@ -111,10 +111,7 @@ class JoinTracker:
             return False
         if self.merged_since is None:
             self.merged_since = now
-        if now - self.merged_since >= self.HOLD_SECONDS:
-            self.reset()
-            return True
-        return False
+        return now - self.merged_since >= self.HOLD_SECONDS
 
 
 def substitution_anchor(mask: np.ndarray) -> tuple[int, int, int]:

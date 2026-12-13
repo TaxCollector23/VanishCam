@@ -21,11 +21,11 @@ class JoinTrackerTests(unittest.TestCase):
         tracker = JoinTracker()
         return [tracker.update(hands, 1000, 1000, now) for now, hands in frames]
 
-    def test_palms_that_merge_into_one_hand_trigger_once(self):
+    def test_palms_that_merge_stay_detected_until_evidence_expires(self):
         pair = [upright_hand(0.42), upright_hand(0.58)]
         merged = [upright_hand(0.50)]
-        result = self.run_frames([(0.0, pair), (0.1, merged), (0.2, merged), (0.3, merged), (0.4, merged)])
-        self.assertEqual(result.count(True), 1)
+        result = self.run_frames([(0.0, pair), (0.1, merged), (0.2, merged), (0.3, merged), (0.4, merged), (0.8, merged)])
+        self.assertEqual(result, [False, False, False, True, True, False])
 
     def test_one_hand_alone_never_triggers(self):
         self.assertNotIn(True, self.run_frames([(i / 10, [upright_hand(0.5)]) for i in range(20)]))

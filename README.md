@@ -94,7 +94,7 @@ Use it in calls and streams:
 
 Click the preview window first so it receives the keys. On a Mac, keys pressed in the Terminal window work too.
 
-While vanished, repeat the same sign that made you disappear and hold it steadily for about 0.3 seconds. The app requires a matching pose across consecutive hand-tracking results, and the return animation matches that last effect: the dissolve reverses, Naruto smoke and log reverse, or Goku teleport returns with its aura and speed lines. You can also hold one closed fist steadily for 0.5 seconds as a universal return gesture. Keep the hand in frame; the fist timer resets if it moves, disappears, or a second hand is detected. **`R`** and the number keys remain available. Raised arms or a classifier label alone do not trigger the V-sign effect; visible hand landmarks must form a V.
+Once vanished, release and repeat the same sign that made you disappear and hold it steadily for about a quarter second. Joined palms confirm in about 0.12 seconds when both hands track clearly. The app requires a matching pose across consecutive hand-tracking results, and the return animation matches that last effect: the dissolve reverses, Naruto smoke and log reverse, or Goku teleport returns with its aura and speed lines. You can also hold one closed fist steadily for 0.5 seconds as a universal return gesture. Keep the hand in frame; the fist timer resets if it moves, disappears, or a second hand is detected. **`R`** and the number keys remain available. Raised arms or a classifier label alone do not trigger the V-sign effect; visible hand landmarks must form a V.
 
 ---
 

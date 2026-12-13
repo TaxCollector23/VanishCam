@@ -164,3 +164,28 @@ class ClosedFistHold:
             self.reset()
             return True
         return False
+
+
+class GestureRelease:
+    """Block repeat actions until the triggering pose has been released."""
+
+    def __init__(self) -> None:
+        self.effect: str | None = None
+        self.released_at: float | None = None
+
+    def lock(self, effect: str) -> None:
+        self.effect = effect
+        self.released_at = None
+
+    def update(self, active_effect: str | None, now: float) -> bool:
+        if self.effect is None:
+            return True
+        if active_effect == self.effect:
+            self.released_at = None
+            return False
+        if self.released_at is None or now - self.released_at > 0.35:
+            self.released_at = now
+        if now - self.released_at < 0.12:
+            return False
+        self.effect = None
+        return True
